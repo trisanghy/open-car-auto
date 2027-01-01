@@ -1,7 +1,6 @@
 package com.trisanghy.opencarauto.car
 
 import android.content.Context
-import android.content.pm.PackageManager
 
 data class CarAppCandidate(
     val packageName: String,
@@ -41,11 +40,15 @@ object InstalledAppScanner {
     ): List<CarAppCandidate> = when (scene) {
         CarScene.LAI_XE -> {
             val maps = installed.filter { it.category == "MAP" }.take(2)
-            val music = installed.filter { it.category == "MUSIC" || it.category == "VIDEO" }.take(1)
-            maps + music
+            val audio = installed.filter { it.category == "MUSIC" }
+                .ifEmpty { installed.filter { it.category == "VIDEO" } }
+                .take(1)
+            maps + audio
         }
         CarScene.NHAC -> {
-            val media = installed.filter { it.category == "MUSIC" || it.category == "VIDEO" }.take(1)
+            val media = installed.filter { it.category == "MUSIC" }
+                .ifEmpty { installed.filter { it.category == "VIDEO" } }
+                .take(1)
             val map = installed.filter { it.category == "MAP" }.take(1)
             media + map
         }
