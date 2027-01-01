@@ -1,7 +1,10 @@
 package com.trisanghy.opencarauto
 
 import com.trisanghy.opencarauto.banking.BankingShieldManager
+import com.trisanghy.opencarauto.car.CarScene
+import com.trisanghy.opencarauto.car.InstalledAppScanner
 import com.trisanghy.opencarauto.car.SceneCatalog
+import com.trisanghy.opencarauto.display.MultiDisplayEngine
 import com.trisanghy.opencarauto.oem.OemFamily
 import com.trisanghy.opencarauto.oem.OemPlaybook
 import com.trisanghy.opencarauto.shell.ShellBootstrapConfig
@@ -37,6 +40,36 @@ class CoreConfigTest {
     fun sceneCatalogHasThreeScenesAndSixLayouts() {
         assertEquals(3, SceneCatalog.scenes.size)
         assertEquals(6, SceneCatalog.layouts.size)
+    }
+
+    @Test
+    fun multiDisplayEngineComputesValidSlotBoundsForAllLayouts() {
+        val w = 1920
+        val h = 720
+        SceneCatalog.layouts.forEach { preset ->
+            val bounds = MultiDisplayEngine.computeSlotBounds(w, h, preset.id)
+            assertEquals(preset.slots, bounds.size)
+            bounds.forEach { slot ->
+                assertTrue(slot.left >= 0 && slot.top >= 0)
+                assertTrue(slot.width > 0 && slot.height > 0)
+                assertTrue(slot.left + slot.width <= w)
+                assertTrue(slot.top + slot.height <= h)
+            }
+        }
+        assertEquals(200, MultiDisplayEngine.computeSlotDpi(1280, 720))
+        assertEquals(160, MultiDisplayEngine.computeSlotDpi(640, 360))
+    }
+
+    @Test
+    fun installedAppScannerPicksSceneDefaults() {
+        val defaults = InstalledAppScanner.pickDefaultForScene(
+            InstalledAppScanner.knownApps,
+            CarScene.LAI_XE
+        )
+        assertEquals(3, defaults.size)
+        assertEquals("MAP", defaults[0].category)
+        assertEquals("MAP", defaults[1].category)
+        assertEquals("MUSIC", defaults[2].category)
     }
 
     @Test

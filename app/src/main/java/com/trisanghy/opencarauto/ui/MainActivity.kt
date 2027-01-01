@@ -19,32 +19,44 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.trisanghy.opencarauto.banking.BankingShieldManager
 import com.trisanghy.opencarauto.car.CarScene
+import com.trisanghy.opencarauto.car.InstalledAppScanner
 import com.trisanghy.opencarauto.car.SceneCatalog
 import com.trisanghy.opencarauto.coach.FloatingCoachService
 import com.trisanghy.opencarauto.oem.OemPlaybook
+import com.trisanghy.opencarauto.shell.ShellIpcClient
+import com.trisanghy.opencarauto.shell.WirelessAdbDiscovery
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF7C5CFF),
+                    secondary = Color(0xFF38BDF8)
+                )
+            ) {
                 OpenCarAutoHome()
             }
         }
@@ -57,16 +69,28 @@ private fun OpenCarAutoHome() {
     val context = LocalContext.current
     val oem = remember { OemPlaybook.detect() }
     val steps = remember(oem) { OemPlaybook.stepsFor(oem) }
+    val discovery = remember { WirelessAdbDiscovery(context) }
+    val pairingEndpoint by discovery.pairingEndpoint.collectAsState()
+    val connectEndpoint by discovery.connectEndpoint.collectAsState()
+    val installedApps = remember { InstalledAppScanner.scanInstalled(context) }
+
     var state by remember { mutableStateOf(BankingShieldManager.readState(context)) }
     var isPrimary by remember { mutableStateOf(BankingShieldManager.isPrimaryPhone(context)) }
     var selectedScene by remember { mutableStateOf(CarScene.LAI_XE) }
     var selectedLayout by remember { mutableStateOf(SceneCatalog.layouts[3].id) }
+    var pairingCode by remember { mutableStateOf("") }
+    var daemonStatus by remember { mutableStateOf("Chưa kiểm tra") }
     var feedback by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Open Car Auto", fontWeight = FontWeight.Bold) }
+                title = { Text("Open Car Auto v0.2.0", fontWeight = FontWeight.Bold) }
             )
         }
     ) { padding ->
@@ -78,6 +102,60 @@ private fun OpenCarAutoHome() {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Launch Car OS preview
+            Button(
+                onClick = {
+                    context.startActivity(
+                        Intent(context, CarPreviewActivity::class.java)
+                            .putExtra("scene", selectedScene.name)
+                            .putExtra("layout", selectedLayout)
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Mở màn hình xe (3 cảnh • 6 bố cục)")
+            }
+
+            // Phase 2: Embedded Wireless ADB Discovery & Daemon Check
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("ADB Không Dây & Shell Daemon (Không cần Shizuku)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Cổng ghép nối (mDNS): " +
+                            (pairingEndpoint?.let { "${it.host}:${it.port}" } ?: "Chưa thấy — bật hộp thoại mã 6 số")
+                    )
+                    Text(
+                        "Cổng kết nối (mDNS): " +
+                            (connectEndpoint?.let { "${it.host}:${it.port}" } ?: "Chưa thấy — bật Gỡ lỗi không dây")
+                    )
+                    Text("Shell Daemon IPC: $daemonStatus")
+                    OutlinedTextField(
+                        value = pairingCode,
+                        onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pairingCode = it },
+                        label = { Text("Mã ghép nối 6 số") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            context.startForegroundService(Intent(context, FloatingCoachService::class.java))
+                            runCatching { context.startActivity(OemPlaybook.buildIntent(steps[1])) }
+                            feedback = "Đã mở Gỡ lỗi không dây kèm Coach theo dõi tự động."
+                        }) {
+                            Text("Chỉ đến tận răng")
+                        }
+                        OutlinedButton(onClick = {
+                            daemonStatus = ShellIpcClient.ping() ?: "Chưa chạy (cần khởi tạo daemon)"
+                        }) {
+                            Text("Ping Daemon")
+                        }
+                    }
+                }
+            }
+
             // Device & OEM readiness
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -90,23 +168,12 @@ private fun OpenCarAutoHome() {
                     Text("Thiết bị nhận diện: ${oem.displayName}", fontWeight = FontWeight.SemiBold)
                     Text("Tùy chọn nhà phát triển: ${if (state.devOptionsEnabled) "Đã bật" else "Đang tắt"}")
                     Text("Gỡ lỗi không dây: ${if (state.wirelessDebuggingEnabled) "Đã bật" else "Đang tắt"}")
-                    Text("Quyền WRITE_SECURE_SETTINGS: ${if (state.hasWriteSecureSettings) "Sẵn sàng" else "Chưa cấp (tự cấp sau ghép nối 6 số)"}")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(onClick = {
-                            context.startForegroundService(Intent(context, FloatingCoachService::class.java))
-                            runCatching { context.startActivity(OemPlaybook.buildIntent(steps[1])) }
-                            feedback = "Đã mở Cài đặt kèm Coach theo dõi tự động."
-                        }) {
-                            Text("Chỉ đến tận răng")
-                        }
-                        OutlinedButton(onClick = {
-                            state = BankingShieldManager.readState(context)
-                        }) {
-                            Text("Kiểm tra lại")
-                        }
+                    Text("WRITE_SECURE_SETTINGS: ${if (state.hasWriteSecureSettings) "Sẵn sàng" else "Chưa cấp"}")
+                    Text("App tự nhận diện (${installedApps.size}): ${installedApps.joinToString { it.label }.ifEmpty { "Chưa thấy" }}")
+                    OutlinedButton(onClick = {
+                        state = BankingShieldManager.readState(context)
+                    }) {
+                        Text("Kiểm tra lại")
                     }
                 }
             }
@@ -146,7 +213,7 @@ private fun OpenCarAutoHome() {
                             feedback = if (ok) {
                                 "Đã tắt sạch cả 3 cờ gỡ lỗi."
                             } else {
-                                "Cần ghép nối ADB 6 số 1 lần để tự cấp WRITE_SECURE_SETTINGS."
+                                "Cần quyền WRITE_SECURE_SETTINGS để tự tắt."
                             }
                         }) {
                             Text("Tắt gỡ lỗi (Mở bank)")
@@ -196,19 +263,6 @@ private fun OpenCarAutoHome() {
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // OEM Steps
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("Các bước cho ${oem.displayName}", fontWeight = FontWeight.SemiBold)
-                    steps.forEachIndexed { idx, step ->
-                        Text("${idx + 1}. ${step.title}: ${step.instruction}")
                     }
                 }
             }
